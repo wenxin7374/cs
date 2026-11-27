@@ -1,0 +1,73 @@
+name: 自动编译未签名 IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 整理目录结构
+        shell: bash
+        run: |
+          PBX=$(find . -type f -name 'project.pbxproj' -not -path './.git/*' 2>/dev/null | head -n 1 || true)
+          if [ -z "$PBX" ]; then
+            echo "::error::找不到 project.pbxproj"
+            exit 1
+          fi
+          SRC_DIR=$(dirname "$(dirname "$PBX")")
+          if [ "$SRC_DIR" != "." ]; then
+            cp -R "$SRC_DIR"/. ./
+          fi
+          if [ ! -f WatermarkCamera/AppEntry.swift ]; then
+            APPENTRY=$(find . -type f -name 'AppEntry.swift' -not -path './DerivedData/*' -not -path './WatermarkCamera/*' 2>/dev/null | head -n 1 || true)
+            if [ -n "$APPENTRY" ]; then
+              CODEDIR=$(dirname "$APPENTRY")
+              mkdir -p WatermarkCamera
+              cp -R "$CODEDIR"/. ./WatermarkCamera/
+            fi
+          fi
+          if [ ! -f WatermarkCamera/RouteWeb/index.html ]; then
+            echo "::error::缺少 RouteWeb/index.html"
+            exit 1
+          fi
+
+      - name: 编译（关闭签名）
+        shell: bash
+        run: |
+          xcodebuild \
+            -project WatermarkCamera.xcodeproj \
+            -scheme WatermarkCamera \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ./DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: 打包为 IPA
+        shell: bash
+        run: |
+          APP=$(find ./DerivedData/Build/Products -name 'WatermarkCamera.app' -type d 2>/dev/null | head -n 1 || true)
+          if [ -z "$APP" ]; then
+            echo "::error::未找到编译产物"
+            exit 1
+          fi
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry WatermarkCamera-unsigned.ipa Payload
+          ls -lh WatermarkCamera-unsigned.ipa
+
+      - name: 提供下载
+        uses: actions/upload-artifact@v4
+        with:
+          name: WatermarkCamera-IPA-未签名
+          path: WatermarkCamera-unsigned.ipa
+          retention-days: 30
